@@ -878,9 +878,8 @@ package, so install the working copy before a release:
 1. Run `box install <path to this checkout> --force`. Without `--force`, CommandBox skips the
    install when the installed copy has the same version.
 2. Open a new shell.
-3. Release as usual. The `beforePublish` command in `release.json` runs
-   `tests/VerifyPackage.cfc`. It stops the release when a packaged file differs from the
-   working copy.
+3. Release as usual. The build compares each packaged file with the working copy and stops
+   when one differs. `release.json` sets `tokenFiles` to `[]`, so the build changes no file.
 
 Files in `commands/release/` receive command arguments. Files in `models/` do the release
 work. Rules that do not need CommandBox have their own model components.
