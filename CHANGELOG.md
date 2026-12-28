@@ -7,6 +7,8 @@ Version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-28
+
 ### Fixed
 
 - Some published versions of commandbox-release replaced the wrong text in the packages they
