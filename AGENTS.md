@@ -3,6 +3,18 @@
 CommandBox module (CFML) that adds `box release *` commands. User docs: README.md.
 Domain terms: GLOSSARY.md.
 
+## Issue Tracking
+
+Jira: https://angrysam.atlassian.net | Project: CRELEASE (commandbox-release) | Use Atlassian MCP.
+
+For ticket-related work:
+
+- Read the description, acceptance criteria, and relevant comments before acting.
+- Move to "In Progress" when implementation starts.
+- Prefix related commits with the issue key. (e.g., `ISSUE-XX: Summary`).
+- When implementation and validation are complete, add one review comment briefly summarizing changes, results, remaining issues, and commit hashes; move to "Waiting".
+- Move to "Done" only after explicit user acceptance.
+
 ## Test
 
 - `box install` once to get TestBox (into `testbox/`, git-ignored).
