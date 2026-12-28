@@ -2,7 +2,8 @@
  * Builds and checks a package before publishing.
  *
  * `box release package` runs tests and copies package files to an empty temporary folder.
- * It fills in version values, creates a zip, checks the zip, and writes checksum files.
+ * It replaces the build tokens in the tokenFiles files, creates a zip, compares the zip with
+ * the project files, and writes checksum files.
  *
  * The box.json ignore list decides which project files stay out. ForgeBox uses the same list.
  * This keeps the GitHub zip and ForgeBox package in sync. The package also leaves out coldbox/,
@@ -25,6 +26,11 @@ component extends="commandbox-release.models.BaseService" {
 	// Settings files such as .env.example list setting names without real values. The package
 	// may include them. Any other .env file can hold passwords and keys.
 	variables.envExampleNames = [ ".env.example", ".env.sample", ".env.template", ".env.dist" ];
+
+	// The build tokens. Each one is built from two parts, so a build of this module cannot find
+	// the token text in this file and replace it.
+	variables.versionToken = "@build." & "version@";
+	variables.buildToken   = "@build." & "number@";
 
 	/**
 	 * Stores the project and its temporary and artifact folder paths. It does not change either
@@ -213,37 +219,99 @@ component extends="commandbox-release.models.BaseService" {
 		required string version,
 		required string buildID
 	){
+		variables.buildMarkerName = "#arguments.projectName#-#arguments.version#+#arguments.buildID#";
 		fileWrite(
-			"#variables.projectBuildDir#/#arguments.projectName#-#arguments.version#+#arguments.buildID#",
+			"#variables.projectBuildDir#/#variables.buildMarkerName#",
 			"Built from commit #arguments.buildID# at #dateTimeFormat( now(), "full" )#"
 		);
 	}
 
+	/**
+	 * Replaces the version token and the build token in the staged files that tokenFiles lists.
+	 * It warns about any other staged file that contains a token and leaves that file unchanged.
+	 */
 	private void function replaceBuildTokens(
 		required string version,
 		required string buildID,
 		required string branch
 	){
-		print.greenLine( "Adding version #arguments.version#" ).toConsole();
-		command( "tokenReplace" )
-			.params(
-				path        = "#variables.projectBuildDir#/**",
-				token       = "@build.version@",
-				replacement = arguments.version
-			)
-			.run();
-
 		// Production builds and prerelease builds on a prerelease branch get the build ID. Any
 		// other branch gets a snapshot marker.
 		var isReleaseBranch = variables.config.publishBranchFor( arguments.version, arguments.branch ) == arguments.branch;
-		print.greenLine( "Adding build ID #arguments.buildID#" ).toConsole();
-		command( "tokenReplace" )
-			.params(
-				path        = "#variables.projectBuildDir#/**",
-				token       = isReleaseBranch ? "@build.number@" : "+@build.number@",
-				replacement = isReleaseBranch ? arguments.buildID : "-snapshot"
-			)
-			.run();
+		var buildToken      = isReleaseBranch ? variables.buildToken : "+" & variables.buildToken;
+		var buildText       = isReleaseBranch ? arguments.buildID : "-snapshot";
+
+		var base     = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+		var selected = tokenFilePaths( base );
+		var changed  = [];
+		var left     = [];
+
+		for ( var path in directoryList( base, true, "path" ) ) {
+			if ( !fileExists( path ) ) {
+				continue;
+			}
+			// ISO-8859-1 maps each byte to one character, so every byte outside a token stays the
+			// same. fileRead() is not used, because it changes the charset when it finds a BOM.
+			var original = charsetEncode( fileReadBinary( path ), "iso-8859-1" );
+			if ( !findNoCase( variables.versionToken, original ) && !findNoCase( variables.buildToken, original ) ) {
+				continue;
+			}
+			var relative = mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) );
+			if ( !structKeyExists( selected, lCase( relative ) ) ) {
+				left.append( relative );
+				continue;
+			}
+			var updated = replaceNoCase( original, variables.versionToken, arguments.version, "all" );
+			updated     = replaceNoCase( updated, buildToken, buildText, "all" );
+			if ( compare( updated, original ) != 0 ) {
+				fileWrite( path, charsetDecode( updated, "iso-8859-1" ) );
+				changed.append( relative );
+			}
+		}
+
+		changed.sort( "textnocase" );
+		left.sort( "textnocase" );
+		if ( arrayLen( changed ) ) {
+			print.greenLine( "Added version #arguments.version# and build ID #buildText# to: #shortList( changed )#" ).toConsole();
+		} else {
+			print.greenLine( "No build tokens found in the tokenFiles files." ).toConsole();
+		}
+		if ( arrayLen( left ) ) {
+			print
+				.yellowLine( "Warning: These files contain a build token, but tokenFiles does not list them: #shortList( left )#" )
+				.yellowLine( "  The files were not changed. Add a file to tokenFiles in release.json to replace its tokens." )
+				.toConsole();
+		}
+	}
+
+	/**
+	 * Returns the staged files that match the tokenFiles patterns. Each key is a lower-case path
+	 * relative to the staging folder.
+	 */
+	private struct function tokenFilePaths( required string base ){
+		var selected = {};
+		if ( !arrayLen( variables.settings.tokenFiles ) ) {
+			return selected;
+		}
+		var matches = variables.wirebox.getInstance( "globber" )
+			.inDirectory( arguments.base )
+			.setPattern( variables.settings.tokenFiles )
+			.loose()
+			.asArray()
+			.matches();
+		for ( var match in matches ) {
+			var relative = mid( replace( match, "\", "/", "all" ), len( arguments.base ) + 1, len( match ) );
+			selected[ lCase( relative ) ] = true;
+		}
+		return selected;
+	}
+
+	/** Returns the first 20 names as a list, followed by "and N more" when there are more. */
+	private string function shortList( required array names ){
+		if ( arrayLen( arguments.names ) <= 20 ) {
+			return arrayToList( arguments.names, ", " );
+		}
+		return arrayToList( arraySlice( arguments.names, 1, 20 ), ", " ) & ", and #arrayLen( arguments.names ) - 20# more";
 	}
 
 	private string function createPackageZip( required string projectName, required string version ){
@@ -397,10 +465,13 @@ component extends="commandbox-release.models.BaseService" {
 	}
 
 	/**
-	 * Stops the build when the zip and temporary folder contain different numbers of files.
+	 * Stops the build when the zip does not hold the same files as the temporary folder, or when
+	 * a packaged file differs from the project file. The message names the files.
 	 *
-	 * This check counts files but does not identify the missing file. It catches any rule that
-	 * removes source files from the zip after they were staged.
+	 * The check compares the size and CRC-32 that the zip stores for each file with the project
+	 * file. The build writes the build marker and may replace tokens in the tokenFiles files, so
+	 * those are compared with the temporary folder instead. A token step that changes any other
+	 * file stops the build here. CRC-32 finds accidental changes. It does not stop an attacker.
 	 *
 	 * Warns when the zip is larger than 50 MB or contains node_modules, the folder for Node.js
 	 * dependencies. These warnings do not stop the build. A package may need those files.
@@ -408,34 +479,77 @@ component extends="commandbox-release.models.BaseService" {
 	private function verifyZip( required string zipPath ){
 		cfzip( action = "list", file = arguments.zipPath, name = "local.zipEntries" );
 
-		var stagedCount = directoryList( variables.projectBuildDir, true, "path" )
-			.filter( function( item ){
-				return fileExists( item );
-			} )
-			.len();
-
-		// A zip also lists folder entries. Count only file entries.
-		var zippedCount    = 0;
-		var hasNodeModules = false;
-		for ( var row in local.zipEntries ) {
-			if ( row.type == "file" ) {
-				zippedCount++;
-			}
-			if ( reFind( "(^|/)node_modules(/|$)", replace( row.name, "\", "/", "all" ) ) ) {
-				hasNodeModules = true;
+		var base   = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+		var staged = {};
+		for ( var path in directoryList( base, true, "path" ) ) {
+			if ( fileExists( path ) ) {
+				staged[ mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) ) ] = true;
 			}
 		}
 
-		if ( zippedCount != stagedCount ) {
+		// The files that the build itself writes. Each key is a lower-case relative path.
+		var builtFiles = tokenFilePaths( base );
+		if ( len( variables.buildMarkerName ?: "" ) ) {
+			builtFiles[ lCase( variables.buildMarkerName ) ] = true;
+		}
+
+		// A zip also lists folder entries. Check only file entries.
+		var zipped         = {};
+		var extra          = [];
+		var different      = [];
+		var hasNodeModules = false;
+		for ( var row in local.zipEntries ) {
+			var name = replace( row.name, "\", "/", "all" );
+			if ( reFind( "(^|/)node_modules(/|$)", name ) ) {
+				hasNodeModules = true;
+			}
+			if ( row.type != "file" ) {
+				continue;
+			}
+			zipped[ name ] = true;
+			if ( !structKeyExists( staged, name ) ) {
+				extra.append( name );
+				continue;
+			}
+			var expected = structKeyExists( builtFiles, lCase( name ) ) ? base & name : variables.root & "/" & name;
+			if (
+				!fileExists( expected )
+				|| getFileInfo( expected ).size != row.size
+				|| crcOf( expected ) != row.crc
+			) {
+				different.append( name );
+			}
+		}
+
+		var missing = [];
+		for ( var name in staged ) {
+			if ( !structKeyExists( zipped, name ) ) {
+				missing.append( name );
+			}
+		}
+		missing.sort( "textnocase" );
+		extra.sort( "textnocase" );
+		different.sort( "textnocase" );
+
+		if ( arrayLen( missing ) ) {
+			return stop( "The zip is incomplete. It lacks: #shortList( missing )#. Temporary folder: #variables.projectBuildDir#" );
+		}
+		if ( arrayLen( extra ) ) {
+			return stop( "The zip has files that the temporary folder does not have: #shortList( extra )#. Temporary folder: #variables.projectBuildDir#" );
+		}
+		if ( arrayLen( different ) ) {
 			return stop(
-				"The zip is incomplete. The temporary folder has #stagedCount# files, but the zip has #zippedCount#. "
-				& "Temporary folder: #variables.projectBuildDir#"
+				"These packaged files differ from the project: #shortList( different )#. "
+				& "The build changed them, or they changed while the build ran. Build again. "
+				& "To leave a file out, add it to the box.json ignore list. "
+				& "To let the build replace tokens in a file, add it to tokenFiles in release.json."
 			);
 		}
 
-		var zipBytes = getFileInfo( arguments.zipPath ).size;
-		var zipSize  = numberFormat( zipBytes / 1048576, "0.0" ) & " MB";
-		print.greenLine( "Zip check passed (#zipSize#). The zip and temporary build folder each contain #zippedCount# files." ).toConsole();
+		var zippedCount = structCount( zipped );
+		var zipBytes    = getFileInfo( arguments.zipPath ).size;
+		var zipSize     = numberFormat( zipBytes / 1048576, "0.0" ) & " MB";
+		print.greenLine( "Zip check passed (#zipSize#). The #zippedCount# packaged files match the project." ).toConsole();
 
 		if ( hasNodeModules ) {
 			print
@@ -449,6 +563,13 @@ component extends="commandbox-release.models.BaseService" {
 				.yellowLine( "  Add large folders your package does not need to the box.json ignore list. To add the recommended patterns, run: box release init --yes" )
 				.toConsole();
 		}
+	}
+
+	/** Returns the CRC-32 of a file, the same value a zip stores for it. */
+	private numeric function crcOf( required string path ){
+		var crc = createObject( "java", "java.util.zip.CRC32" ).init();
+		crc.update( fileReadBinary( arguments.path ) );
+		return crc.getValue();
 	}
 
 	/**

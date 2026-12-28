@@ -279,6 +279,25 @@ component extends="tests.support.BaseSpec" {
 				}
 			} );
 
+			it( "replaces build tokens in box.json and ModuleConfig by default", function(){
+				writePackage( { name : "Sample", version : "1.0.0" } );
+				writeSettings( {} );
+				expect( model( "ProjectConfig" ).load( fixtureRoot ).getSettings().tokenFiles ).toBe( [ "/box.json", "/ModuleConfig.cfc", "/ModuleConfig.bx" ] );
+
+				writeSettings( { tokenFiles : [] } );
+				expect( model( "ProjectConfig" ).load( fixtureRoot ).getSettings().tokenFiles ).toBe( [] );
+			} );
+
+			it( "rejects tokenFiles that is not a list of patterns", function(){
+				writePackage( { name : "Sample", version : "1.0.0" } );
+				for ( var bad in [ "**", [ "" ], [ " " ], [ { path : "box.json" } ], { all : true } ] ) {
+					writeSettings( { tokenFiles : bad } );
+					expect( function(){
+						model( "ProjectConfig" ).load( fixtureRoot );
+					} ).toThrow( type = "Release.Config", regex = "tokenFiles must be a list of file patterns" );
+				}
+			} );
+
 			it( "rejects the production branch as a prerelease branch", function(){
 				writePackage( { name : "Sample", version : "1.0.0" } );
 				writeSettings( { branch : "master", prereleaseBranches : [ "develop", "master" ] } );

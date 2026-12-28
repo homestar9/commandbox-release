@@ -7,6 +7,66 @@ Version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-28
+
+### Fixed
+
+- Some published versions of commandbox-release replaced the wrong text in the packages they
+  built. The build of this module replaced the token names in its own code. Those versions do
+  not replace `@build.version@` and `@build.number@`. They replace their own version number and
+  build ID, in every packaged file.
+
+  | Version | Text it replaces with your version | Text it replaces with your build ID |
+  | --- | --- | --- |
+  | 3.1.0 | `3.1.0` | `55f00b8` |
+  | 3.1.1 | `3.1.1` | `f312198` |
+  | 3.4.0 | `3.4.0` | `f0356fd` |
+  | 3.5.2 | `3.5.2` | `cf41600` |
+  | 3.6.0 | `3.6.0` | `5615374` |
+  | 3.7.1 | `3.7.1` | `fac4185` |
+  | 3.8.0 | `3.8.0` | `b3d14e3` |
+  | 3.9.0 | `3.9.0` | `c587116` |
+
+  Versions 3.0.0, 3.2.0, 3.3.0, 3.5.0, 3.5.1, 3.5.3, and 3.7.0 replace the correct tokens.
+
+  If you built a package with a version in the table, check that package:
+
+  - Search the files of the released tag for the two values in the table row, without case. For
+    example, for 3.9.0: `git grep -i -F "3.9.0" v1.2.3` and `git grep -i -F "c587116" v1.2.3`.
+    No match means the package is correct.
+  - A match was replaced in the package, also inside longer text. For example, `13.9.0` became
+    `1` followed by your version. Check `box.json` too, because a dependency range such as
+    `^3.9.0` became your version.
+  - A changed file that is not UTF-8 text, such as a program file, may be damaged in other
+    places too.
+  - The package still contains the `@build.version@` and `@build.number@` text.
+
+  Update commandbox-release, build the version again, and publish it as a new version.
+
+### Added
+
+- `tokenFiles` in `release.json` lists the packaged files where the build replaces
+  `@build.version@` and `@build.number@`. See "Add the version to your files" in the README.
+- The README now describes the build tokens.
+- The build compares each file in the zip with the project file. It stops and names the files
+  when one differs. It compares the `tokenFiles` files with the temporary build folder,
+  because the build may replace tokens in them.
+
+### Changed
+
+- The zip check names the files that are missing from the zip. Before, it only compared the
+  number of files.
+- The build stops when a packaged project file changes while the build runs, such as a log
+  file. Add such a file to the `box.json` ignore list.
+
+- The build replaces tokens only in `box.json`, `ModuleConfig.cfc`, and `ModuleConfig.bx` in the
+  project root. Before, it searched every packaged file. To replace tokens in another file, add
+  the file to `tokenFiles`. Set `"tokenFiles": ["**"]` to search every file again.
+- The build prints a warning when another packaged file contains a token. It does not change
+  that file.
+- The build prints the files where it replaced tokens. It changes only the token text and keeps
+  every other byte of the file, in any text encoding.
+
 ## [3.9.0] - 2026-10-30
 
 ### Added
