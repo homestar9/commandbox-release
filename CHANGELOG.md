@@ -7,6 +7,18 @@ Version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [3.10.1] - 2026-12-28
+
+### Fixed
+
+- The build no longer stalls on a package with large program files. The search for build
+  tokens took minutes.
+
+### Changed
+
+- The build prints a line before it checks for build tokens and before it compares the zip
+  with the project.
+
 ## [3.10.0] - 2026-12-28
 
 ### Fixed

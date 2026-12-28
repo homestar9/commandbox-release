@@ -1,5 +1,5 @@
 {
-    "requires":"3.6.0",
+    "requires":"3.10.0",
     "branch":"master",
     "changelog":"CHANGELOG.md",
     "testRunner":"",
@@ -10,8 +10,5 @@
         "github":true
     },
     "engines":[],
-    "tokenFiles":[],
-    "hooks":{
-        "beforePublish":"task run taskFile=tests/VerifyPackage.cfc"
-    }
+    "tokenFiles":[]
 }

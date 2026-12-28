@@ -55,6 +55,7 @@ component extends="tests.support.BaseSpec" {
 					"models.RepositoryService"      : "abortMerge,branchesWithPrefix,branchExists,canReachRemote,changedFiles,commitFiles,completeMerge,conflictVersions,createBranch,createTag,currentBranch,deleteBranch,deleteRemoteBranch,deleteTag,fastForward,fetch,fileAt,forProject,forRoot,fullName,gitflowBranches,headCommit,isAncestor,localTag,merge,mergeBase,pullFastForward,push,remoteBranchExists,remoteBranchState,remoteName,remoteTag,remoteUrl,switchTo,tagRelease,tagsAtHead,treeOf,tryMerge,unmergedFiles",
 					"models.GitHubProvider"         : "createRelease,releaseArgs,remoteHelp,repo,repoFromUrl,signInState",
 					"models.PackageBuilder"         : "buildSource,envFiles,forProject,ignorePatterns,run",
+					"models.BuildTokenService"      : "buildText,hasToken,replaceTokens",
 					"models.TestRunner"             : "ensureReachable,failedSpecs,lastFailures,lastRunError,printFailures,run,runCommand,runOnce,suitePasses",
 					"models.TestServer"             : "runnerUrl,siteUrl",
 					"models.VersionBumper"          : "ensureLevel,run",

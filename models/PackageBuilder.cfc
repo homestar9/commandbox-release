@@ -27,11 +27,6 @@ component extends="commandbox-release.models.BaseService" {
 	// may include them. Any other .env file can hold passwords and keys.
 	variables.envExampleNames = [ ".env.example", ".env.sample", ".env.template", ".env.dist" ];
 
-	// The build tokens. Each one is built from two parts, so a build of this module cannot find
-	// the token text in this file and replace it.
-	variables.versionToken = "@build." & "version@";
-	variables.buildToken   = "@build." & "number@";
-
 	/**
 	 * Stores the project and its temporary and artifact folder paths. It does not change either
 	 * folder until the first build step runs.
@@ -237,48 +232,46 @@ component extends="commandbox-release.models.BaseService" {
 	){
 		// Production builds and prerelease builds on a prerelease branch get the build ID. Any
 		// other branch gets a snapshot marker.
-		var isReleaseBranch = variables.config.publishBranchFor( arguments.version, arguments.branch ) == arguments.branch;
-		var buildToken      = isReleaseBranch ? variables.buildToken : "+" & variables.buildToken;
-		var buildText       = isReleaseBranch ? arguments.buildID : "-snapshot";
+		var onPublishBranch = variables.config.publishBranchFor( arguments.version, arguments.branch ) == arguments.branch;
+		var tokens          = variables.wirebox.getInstance( "BuildTokenService@commandbox-release" );
 
-		var base     = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
-		var selected = tokenFilePaths( base );
+		var base  = stagingBase();
+		var files = stagedFiles();
+		print.blueLine( "Checking #arrayLen( files )# files for build tokens..." ).toConsole();
+
+		var selected = tokenFilePaths();
 		var changed  = [];
-		var left     = [];
+		var unlisted = [];
 
-		for ( var path in directoryList( base, true, "path" ) ) {
-			if ( !fileExists( path ) ) {
-				continue;
-			}
+		for ( var relative in files ) {
 			// ISO-8859-1 maps each byte to one character, so every byte outside a token stays the
 			// same. fileRead() is not used, because it changes the charset when it finds a BOM.
-			var original = charsetEncode( fileReadBinary( path ), "iso-8859-1" );
-			if ( !findNoCase( variables.versionToken, original ) && !findNoCase( variables.buildToken, original ) ) {
+			var original = charsetEncode( fileReadBinary( base & relative ), "iso-8859-1" );
+			if ( !tokens.hasToken( original ) ) {
 				continue;
 			}
-			var relative = mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) );
 			if ( !structKeyExists( selected, lCase( relative ) ) ) {
-				left.append( relative );
+				unlisted.append( relative );
 				continue;
 			}
-			var updated = replaceNoCase( original, variables.versionToken, arguments.version, "all" );
-			updated     = replaceNoCase( updated, buildToken, buildText, "all" );
+			var updated = tokens.replaceTokens( original, arguments.version, arguments.buildID, onPublishBranch );
 			if ( compare( updated, original ) != 0 ) {
-				fileWrite( path, charsetDecode( updated, "iso-8859-1" ) );
+				fileWrite( base & relative, charsetDecode( updated, "iso-8859-1" ) );
 				changed.append( relative );
 			}
 		}
 
 		changed.sort( "textnocase" );
-		left.sort( "textnocase" );
+		unlisted.sort( "textnocase" );
 		if ( arrayLen( changed ) ) {
+			var buildText = tokens.buildText( arguments.buildID, onPublishBranch );
 			print.greenLine( "Added version #arguments.version# and build ID #buildText# to: #shortList( changed )#" ).toConsole();
 		} else {
 			print.greenLine( "No build tokens found in the tokenFiles files." ).toConsole();
 		}
-		if ( arrayLen( left ) ) {
+		if ( arrayLen( unlisted ) ) {
 			print
-				.yellowLine( "Warning: These files contain a build token, but tokenFiles does not list them: #shortList( left )#" )
+				.yellowLine( "Warning: These files contain a build token, but tokenFiles does not list them: #shortList( unlisted )#" )
 				.yellowLine( "  The files were not changed. Add a file to tokenFiles in release.json to replace its tokens." )
 				.toConsole();
 		}
@@ -288,22 +281,40 @@ component extends="commandbox-release.models.BaseService" {
 	 * Returns the staged files that match the tokenFiles patterns. Each key is a lower-case path
 	 * relative to the staging folder.
 	 */
-	private struct function tokenFilePaths( required string base ){
+	private struct function tokenFilePaths(){
 		var selected = {};
 		if ( !arrayLen( variables.settings.tokenFiles ) ) {
 			return selected;
 		}
+		var base    = stagingBase();
 		var matches = variables.wirebox.getInstance( "globber" )
-			.inDirectory( arguments.base )
+			.inDirectory( base )
 			.setPattern( variables.settings.tokenFiles )
 			.loose()
 			.asArray()
 			.matches();
 		for ( var match in matches ) {
-			var relative = mid( replace( match, "\", "/", "all" ), len( arguments.base ) + 1, len( match ) );
+			var relative = mid( replace( match, "\", "/", "all" ), len( base ) + 1, len( match ) );
 			selected[ lCase( relative ) ] = true;
 		}
 		return selected;
+	}
+
+	/** Returns the staging folder path with forward slashes and one slash at the end. */
+	private string function stagingBase(){
+		return reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+	}
+
+	/** Returns the files in the staging folder, as paths relative to that folder. */
+	private array function stagedFiles(){
+		var base  = stagingBase();
+		var files = [];
+		for ( var path in directoryList( base, true, "path" ) ) {
+			if ( fileExists( path ) ) {
+				files.append( mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) ) );
+			}
+		}
+		return files;
 	}
 
 	/** Returns the first 20 names as a list, followed by "and N more" when there are more. */
@@ -477,18 +488,17 @@ component extends="commandbox-release.models.BaseService" {
 	 * dependencies. These warnings do not stop the build. A package may need those files.
 	 */
 	private function verifyZip( required string zipPath ){
+		print.blueLine( "Comparing the zip with the project files..." ).toConsole();
 		cfzip( action = "list", file = arguments.zipPath, name = "local.zipEntries" );
 
-		var base   = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+		var base   = stagingBase();
 		var staged = {};
-		for ( var path in directoryList( base, true, "path" ) ) {
-			if ( fileExists( path ) ) {
-				staged[ mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) ) ] = true;
-			}
+		for ( var relative in stagedFiles() ) {
+			staged[ relative ] = true;
 		}
 
 		// The files that the build itself writes. Each key is a lower-case relative path.
-		var builtFiles = tokenFilePaths( base );
+		var builtFiles = tokenFilePaths();
 		if ( len( variables.buildMarkerName ?: "" ) ) {
 			builtFiles[ lCase( variables.buildMarkerName ) ] = true;
 		}
