@@ -2,7 +2,8 @@
  * Builds and checks a package before publishing.
  *
  * `box release package` runs tests and copies package files to an empty temporary folder.
- * It fills in version values, creates a zip, checks the zip, and writes checksum files.
+ * It replaces the build tokens in the tokenFiles files, creates a zip, checks the zip, and
+ * writes checksum files.
  *
  * The box.json ignore list decides which project files stay out. ForgeBox uses the same list.
  * This keeps the GitHub zip and ForgeBox package in sync. The package also leaves out coldbox/,
@@ -25,6 +26,11 @@ component extends="commandbox-release.models.BaseService" {
 	// Settings files such as .env.example list setting names without real values. The package
 	// may include them. Any other .env file can hold passwords and keys.
 	variables.envExampleNames = [ ".env.example", ".env.sample", ".env.template", ".env.dist" ];
+
+	// The build tokens. Each one is built from two parts, so a build of this module cannot find
+	// the token text in this file and replace it.
+	variables.versionToken = "@build." & "version@";
+	variables.buildToken   = "@build." & "number@";
 
 	/**
 	 * Stores the project and its temporary and artifact folder paths. It does not change either
@@ -219,31 +225,92 @@ component extends="commandbox-release.models.BaseService" {
 		);
 	}
 
+	/**
+	 * Replaces the version token and the build token in the staged files that tokenFiles lists.
+	 * It warns about any other staged file that contains a token and leaves that file unchanged.
+	 */
 	private void function replaceBuildTokens(
 		required string version,
 		required string buildID,
 		required string branch
 	){
-		print.greenLine( "Adding version #arguments.version#" ).toConsole();
-		command( "tokenReplace" )
-			.params(
-				path        = "#variables.projectBuildDir#/**",
-				token       = "@build.version@",
-				replacement = arguments.version
-			)
-			.run();
-
 		// Production builds and prerelease builds on a prerelease branch get the build ID. Any
 		// other branch gets a snapshot marker.
 		var isReleaseBranch = variables.config.publishBranchFor( arguments.version, arguments.branch ) == arguments.branch;
-		print.greenLine( "Adding build ID #arguments.buildID#" ).toConsole();
-		command( "tokenReplace" )
-			.params(
-				path        = "#variables.projectBuildDir#/**",
-				token       = isReleaseBranch ? "@build.number@" : "+@build.number@",
-				replacement = isReleaseBranch ? arguments.buildID : "-snapshot"
-			)
-			.run();
+		var buildToken      = isReleaseBranch ? variables.buildToken : "+" & variables.buildToken;
+		var buildText       = isReleaseBranch ? arguments.buildID : "-snapshot";
+
+		var base     = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+		var selected = tokenFilePaths( base );
+		var changed  = [];
+		var left     = [];
+
+		for ( var path in directoryList( base, true, "path" ) ) {
+			if ( !fileExists( path ) ) {
+				continue;
+			}
+			// ISO-8859-1 maps each byte to one character, so every byte outside a token stays the
+			// same. fileRead() is not used, because it changes the charset when it finds a BOM.
+			var original = charsetEncode( fileReadBinary( path ), "iso-8859-1" );
+			if ( !findNoCase( variables.versionToken, original ) && !findNoCase( variables.buildToken, original ) ) {
+				continue;
+			}
+			var relative = mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) );
+			if ( !structKeyExists( selected, lCase( relative ) ) ) {
+				left.append( relative );
+				continue;
+			}
+			var updated = replaceNoCase( original, variables.versionToken, arguments.version, "all" );
+			updated     = replaceNoCase( updated, buildToken, buildText, "all" );
+			if ( compare( updated, original ) != 0 ) {
+				fileWrite( path, charsetDecode( updated, "iso-8859-1" ) );
+				changed.append( relative );
+			}
+		}
+
+		changed.sort( "textnocase" );
+		left.sort( "textnocase" );
+		if ( arrayLen( changed ) ) {
+			print.greenLine( "Added version #arguments.version# and build ID #buildText# to: #shortList( changed )#" ).toConsole();
+		} else {
+			print.greenLine( "No build tokens found in the tokenFiles files." ).toConsole();
+		}
+		if ( arrayLen( left ) ) {
+			print
+				.yellowLine( "Warning: These files contain a build token, but tokenFiles does not list them: #shortList( left )#" )
+				.yellowLine( "  The files were not changed. Add a file to tokenFiles in release.json to replace its tokens." )
+				.toConsole();
+		}
+	}
+
+	/**
+	 * Returns the staged files that match the tokenFiles patterns. Each key is a lower-case path
+	 * relative to the staging folder.
+	 */
+	private struct function tokenFilePaths( required string base ){
+		var selected = {};
+		if ( !arrayLen( variables.settings.tokenFiles ) ) {
+			return selected;
+		}
+		var matches = variables.wirebox.getInstance( "globber" )
+			.inDirectory( arguments.base )
+			.setPattern( variables.settings.tokenFiles )
+			.loose()
+			.asArray()
+			.matches();
+		for ( var match in matches ) {
+			var relative = mid( replace( match, "\", "/", "all" ), len( arguments.base ) + 1, len( match ) );
+			selected[ lCase( relative ) ] = true;
+		}
+		return selected;
+	}
+
+	/** Returns the first 20 names as a list, followed by "and N more" when there are more. */
+	private string function shortList( required array names ){
+		if ( arrayLen( arguments.names ) <= 20 ) {
+			return arrayToList( arguments.names, ", " );
+		}
+		return arrayToList( arraySlice( arguments.names, 1, 20 ), ", " ) & ", and #arrayLen( arguments.names ) - 20# more";
 	}
 
 	private string function createPackageZip( required string projectName, required string version ){

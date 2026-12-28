@@ -254,7 +254,7 @@ component extends="tests.support.BaseSpec" {
 			} );
 
 			it( "packages the files that the box.json ignore list allows", function(){
-				writeBasicProject( "1.0.0", false, [ "/tests/", "**/*.bak", "/docs/private/" ] );
+				writeBasicProject( "1.0.0", false, [ "/tests/", "**/*.bak", "/docs/private/" ], { tokenFiles : [ "/version.txt" ] } );
 				fileWrite( fixtureRoot & "/version.txt", "@build.version@+@build.number@" );
 				fileWrite( fixtureRoot & "/ModuleConfig.cfc", "component {}" );
 				writeFile( "tests/not-shipped.txt", "excluded by an anchored folder pattern" );

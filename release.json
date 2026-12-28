@@ -9,5 +9,8 @@
         "forgebox":true,
         "github":true
     },
-    "engines":[]
+    "engines":[],
+    "hooks":{
+        "beforePublish":"task run taskFile=tests/VerifyPackage.cfc"
+    }
 }

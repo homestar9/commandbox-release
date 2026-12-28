@@ -698,6 +698,50 @@ The build also stops if the package contains a `.env` file, such as `.env` or
 `.env.example`, `.env.sample`, `.env.template`, and `.env.dist`. The `**/.*` pattern that setup
 adds leaves out all `.env` files.
 
+### Add the version to your files
+
+The build can write the version into the package, so the running code can show it. Put a token
+where the version belongs. A token is a short piece of text that the build replaces.
+
+| Token | The build replaces it with |
+| --- | --- |
+| `@build.version@` | The version, such as `1.4.0`. |
+| `@build.number@` | The build ID. This is the short Git commit hash, such as `abc1234`. |
+
+A module usually puts both tokens in `ModuleConfig.cfc`:
+
+```cfml
+this.version = "@build.version@+@build.number@";
+```
+
+The package then has `this.version = "1.4.0+abc1234";`. Your project files keep the tokens.
+
+A build from a branch that cannot publish the version writes `-snapshot` in place of
+`+@build.number@`, such as `1.4.0-snapshot`.
+
+The build replaces tokens only in the files that `tokenFiles` lists. The default is `box.json`,
+`ModuleConfig.cfc`, and `ModuleConfig.bx` in the project root. To use a token in another file,
+list every file:
+
+```json
+{
+    "tokenFiles": [
+        "/box.json",
+        "/ModuleConfig.cfc",
+        "/includes/version.txt"
+    ]
+}
+```
+
+- The patterns follow the same rules as the `box.json` ignore list. See
+  [Keep files out of the package](#keep-files-out-of-the-package).
+- `[]` replaces no tokens.
+- `["**"]` replaces tokens in every packaged file. Versions before 3.10.0 did this.
+- The build prints the files it changed. It changes only the token text. Every other byte in
+  the file stays the same.
+- When another packaged file contains a token, the build prints a warning and does not change
+  that file.
+
 ### Test more than one CFML engine
 
 During setup, the command finds `server.json` and `server-*.json` files in the project root.
@@ -751,6 +795,7 @@ tools that call the runner without `eagerFailure=true` still run every test.
 | `remote` | `origin` | The Git remote that release commands get commits from and push to. |
 | `gitSync` | `true` | Gets new commits from the remote before a release, without making a merge commit. |
 | `requireCleanTree` | `true` | Stops a release when there are uncommitted changes. |
+| `tokenFiles` | `["/box.json", "/ModuleConfig.cfc", "/ModuleConfig.bx"]` | The packaged files where the build replaces `@build.version@` and `@build.number@`. See [Add the version to your files](#add-the-version-to-your-files). |
 | `stagingDir` | `.tmp` | The temporary build folder. |
 | `artifactsDir` | `.artifacts` | Where the zip and checksum files are written. |
 | `coldboxMapping` | `test-harness/coldbox` | The folder used for the `coldbox` mapping during the build, if the folder exists. |
@@ -783,6 +828,7 @@ Some mistakes have an automatic fix. See [Mistakes box release can fix](#mistake
 | `Could not find the GitHub CLI` | Install `gh`, open a new terminal, and run `gh auth login`. |
 | `The "## [Unreleased]" section ... is empty` | Add notes under `[Unreleased]`, and then run the command again. |
 | `The package is missing box.json` or `ModuleConfig.cfc` | Remove the `box.json` ignore pattern that excludes the required file. |
+| `These files contain a build token, but tokenFiles does not list them` | The build replaces `@build.version@` and `@build.number@` only in the `tokenFiles` files. Add the file to `tokenFiles` in `release.json` to replace its tokens. If the file only shows the token text, such as a guide, you do not need to change anything. The warning does not stop the build. |
 | `The package contains node_modules` | The package includes a `node_modules` folder with Node.js dependencies. Add `/node_modules/` to the `box.json` ignore list, or run `box release init --yes`. |
 | `The package is ... MB` | The zip is larger than 50 MB. Add large folders your package does not need to the `box.json` ignore list. These may include uploads, media, or build output. The package already leaves out `coldbox/`, `modules/`, and `testbox/`. The warning does not stop the build. |
 | `Tag v1.2.3 already exists on origin` | That version was already released. Change the version before trying again. |
@@ -814,8 +860,17 @@ GitHub. Each integration bundle starts one `box` and runs all of its commands in
 full suite takes minutes instead of a new `box` start for every command.
 
 To test the working copy as an installed module, run `box install <path to this checkout>`.
-Then open a new shell. `box release help` should list the commands. The module uses its own
-`box release publish` command to release itself.
+Then open a new shell. `box release help` should list the commands.
+
+The module uses its own `box release` commands to release itself. The installed copy builds the
+package, so install the working copy before a release:
+
+1. Run `box install <path to this checkout> --force`. Without `--force`, CommandBox skips the
+   install when the installed copy has the same version.
+2. Open a new shell.
+3. Release as usual. The `beforePublish` command in `release.json` runs
+   `tests/VerifyPackage.cfc`. It stops the release when a packaged file differs from the
+   working copy.
 
 Files in `commands/release/` receive command arguments. Files in `models/` do the release
 work. Rules that do not need CommandBox have their own model components.

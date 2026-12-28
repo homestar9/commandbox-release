@@ -957,7 +957,7 @@ component extends="tests.support.BaseSpec" {
 	 * change on develop. Other settings can change at the same time.
 	 */
 	private void function usePrereleaseBranch( required struct overrides ){
-		var settings = { prereleaseBranches : [ "develop" ] };
+		var settings = { prereleaseBranches : [ "develop" ], tokenFiles : [ "/source.txt" ] };
 		structAppend( settings, arguments.overrides, true );
 		writeSettings( settings );
 		fileWrite( fixtureRoot & "/source.txt", "release fixture @build.version@+@build.number@" );

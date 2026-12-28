@@ -212,6 +212,9 @@ component {
 			"coldboxMapping"     : "test-harness/coldbox",
 			"stagingDir"         : ".tmp",
 			"artifactsDir"       : ".artifacts",
+			// The packaged files where the build replaces the version and build tokens. Patterns
+			// are relative to the project root. An empty list replaces nothing.
+			"tokenFiles"         : [ "/box.json", "/ModuleConfig.cfc", "/ModuleConfig.bx" ],
 			"tagPrefix"          : "v",
 			"publish"            : { "forgebox" : true, "github" : true },
 			"engines"            : [],
@@ -328,6 +331,7 @@ component {
 		validateProjectSettings( arguments.settings );
 		validatePrereleaseBranches( arguments.settings );
 		validateFolderSettings( arguments.settings );
+		validateTokenFiles( arguments.settings );
 		validatePublishSettings( arguments.settings );
 		validateEngineSettings( arguments.settings );
 		validateWarmupSettings( arguments.settings );
@@ -404,6 +408,26 @@ component {
 						& "The build deletes this folder before each run."
 				);
 			}
+		}
+	}
+
+	/** Checks tokenFiles. It must be a list of file patterns. An empty list is allowed. */
+	private void function validateTokenFiles( required struct settings ){
+		var patterns = arguments.settings.tokenFiles;
+		var valid    = isArray( patterns );
+		if ( valid ) {
+			for ( var pattern in patterns ) {
+				if ( !isSimpleValue( pattern ) || !len( trim( pattern ) ) ) {
+					valid = false;
+					break;
+				}
+			}
+		}
+		if ( !valid ) {
+			throw(
+				type    = "Release.Config",
+				message = "release.json tokenFiles must be a list of file patterns, such as [ ""/box.json"", ""/ModuleConfig.cfc"" ]."
+			);
 		}
 	}
 
