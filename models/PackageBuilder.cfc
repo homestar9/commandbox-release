@@ -2,8 +2,8 @@
  * Builds and checks a package before publishing.
  *
  * `box release package` runs tests and copies package files to an empty temporary folder.
- * It replaces the build tokens in the tokenFiles files, creates a zip, checks the zip, and
- * writes checksum files.
+ * It replaces the build tokens in the tokenFiles files, creates a zip, compares the zip with
+ * the project files, and writes checksum files.
  *
  * The box.json ignore list decides which project files stay out. ForgeBox uses the same list.
  * This keeps the GitHub zip and ForgeBox package in sync. The package also leaves out coldbox/,
@@ -219,8 +219,9 @@ component extends="commandbox-release.models.BaseService" {
 		required string version,
 		required string buildID
 	){
+		variables.buildMarkerName = "#arguments.projectName#-#arguments.version#+#arguments.buildID#";
 		fileWrite(
-			"#variables.projectBuildDir#/#arguments.projectName#-#arguments.version#+#arguments.buildID#",
+			"#variables.projectBuildDir#/#variables.buildMarkerName#",
 			"Built from commit #arguments.buildID# at #dateTimeFormat( now(), "full" )#"
 		);
 	}
@@ -464,10 +465,13 @@ component extends="commandbox-release.models.BaseService" {
 	}
 
 	/**
-	 * Stops the build when the zip and temporary folder contain different numbers of files.
+	 * Stops the build when the zip does not hold the same files as the temporary folder, or when
+	 * a packaged file differs from the project file. The message names the files.
 	 *
-	 * This check counts files but does not identify the missing file. It catches any rule that
-	 * removes source files from the zip after they were staged.
+	 * The check compares the size and CRC-32 that the zip stores for each file with the project
+	 * file. The build writes the build marker and may replace tokens in the tokenFiles files, so
+	 * those are compared with the temporary folder instead. A token step that changes any other
+	 * file stops the build here. CRC-32 finds accidental changes. It does not stop an attacker.
 	 *
 	 * Warns when the zip is larger than 50 MB or contains node_modules, the folder for Node.js
 	 * dependencies. These warnings do not stop the build. A package may need those files.
@@ -475,34 +479,77 @@ component extends="commandbox-release.models.BaseService" {
 	private function verifyZip( required string zipPath ){
 		cfzip( action = "list", file = arguments.zipPath, name = "local.zipEntries" );
 
-		var stagedCount = directoryList( variables.projectBuildDir, true, "path" )
-			.filter( function( item ){
-				return fileExists( item );
-			} )
-			.len();
-
-		// A zip also lists folder entries. Count only file entries.
-		var zippedCount    = 0;
-		var hasNodeModules = false;
-		for ( var row in local.zipEntries ) {
-			if ( row.type == "file" ) {
-				zippedCount++;
-			}
-			if ( reFind( "(^|/)node_modules(/|$)", replace( row.name, "\", "/", "all" ) ) ) {
-				hasNodeModules = true;
+		var base   = reReplace( replace( variables.projectBuildDir, "\", "/", "all" ), "/+$", "" ) & "/";
+		var staged = {};
+		for ( var path in directoryList( base, true, "path" ) ) {
+			if ( fileExists( path ) ) {
+				staged[ mid( replace( path, "\", "/", "all" ), len( base ) + 1, len( path ) ) ] = true;
 			}
 		}
 
-		if ( zippedCount != stagedCount ) {
+		// The files that the build itself writes. Each key is a lower-case relative path.
+		var builtFiles = tokenFilePaths( base );
+		if ( len( variables.buildMarkerName ?: "" ) ) {
+			builtFiles[ lCase( variables.buildMarkerName ) ] = true;
+		}
+
+		// A zip also lists folder entries. Check only file entries.
+		var zipped         = {};
+		var extra          = [];
+		var different      = [];
+		var hasNodeModules = false;
+		for ( var row in local.zipEntries ) {
+			var name = replace( row.name, "\", "/", "all" );
+			if ( reFind( "(^|/)node_modules(/|$)", name ) ) {
+				hasNodeModules = true;
+			}
+			if ( row.type != "file" ) {
+				continue;
+			}
+			zipped[ name ] = true;
+			if ( !structKeyExists( staged, name ) ) {
+				extra.append( name );
+				continue;
+			}
+			var expected = structKeyExists( builtFiles, lCase( name ) ) ? base & name : variables.root & "/" & name;
+			if (
+				!fileExists( expected )
+				|| getFileInfo( expected ).size != row.size
+				|| crcOf( expected ) != row.crc
+			) {
+				different.append( name );
+			}
+		}
+
+		var missing = [];
+		for ( var name in staged ) {
+			if ( !structKeyExists( zipped, name ) ) {
+				missing.append( name );
+			}
+		}
+		missing.sort( "textnocase" );
+		extra.sort( "textnocase" );
+		different.sort( "textnocase" );
+
+		if ( arrayLen( missing ) ) {
+			return stop( "The zip is incomplete. It lacks: #shortList( missing )#. Temporary folder: #variables.projectBuildDir#" );
+		}
+		if ( arrayLen( extra ) ) {
+			return stop( "The zip has files that the temporary folder does not have: #shortList( extra )#. Temporary folder: #variables.projectBuildDir#" );
+		}
+		if ( arrayLen( different ) ) {
 			return stop(
-				"The zip is incomplete. The temporary folder has #stagedCount# files, but the zip has #zippedCount#. "
-				& "Temporary folder: #variables.projectBuildDir#"
+				"These packaged files differ from the project: #shortList( different )#. "
+				& "The build changed them, or they changed while the build ran. Build again. "
+				& "To leave a file out, add it to the box.json ignore list. "
+				& "To let the build replace tokens in a file, add it to tokenFiles in release.json."
 			);
 		}
 
-		var zipBytes = getFileInfo( arguments.zipPath ).size;
-		var zipSize  = numberFormat( zipBytes / 1048576, "0.0" ) & " MB";
-		print.greenLine( "Zip check passed (#zipSize#). The zip and temporary build folder each contain #zippedCount# files." ).toConsole();
+		var zippedCount = structCount( zipped );
+		var zipBytes    = getFileInfo( arguments.zipPath ).size;
+		var zipSize     = numberFormat( zipBytes / 1048576, "0.0" ) & " MB";
+		print.greenLine( "Zip check passed (#zipSize#). The #zippedCount# packaged files match the project." ).toConsole();
 
 		if ( hasNodeModules ) {
 			print
@@ -516,6 +563,13 @@ component extends="commandbox-release.models.BaseService" {
 				.yellowLine( "  Add large folders your package does not need to the box.json ignore list. To add the recommended patterns, run: box release init --yes" )
 				.toConsole();
 		}
+	}
+
+	/** Returns the CRC-32 of a file, the same value a zip stores for it. */
+	private numeric function crcOf( required string path ){
+		var crc = createObject( "java", "java.util.zip.CRC32" ).init();
+		crc.update( fileReadBinary( arguments.path ) );
+		return crc.getValue();
 	}
 
 	/**

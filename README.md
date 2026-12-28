@@ -698,6 +698,14 @@ The build also stops if the package contains a `.env` file, such as `.env` or
 `.env.example`, `.env.sample`, `.env.template`, and `.env.dist`. The `**/.*` pattern that setup
 adds leaves out all `.env` files.
 
+The archive patterns that setup adds, such as `**/*.zip`, also leave out an archive that a
+program needs when it runs. To ship one, add a pattern that keeps it, such as `"!/bin/lib.zip"`.
+
+After the build creates the zip, it compares each file in the zip with the project file. The
+build stops and names the files when one differs or is missing. The files that `tokenFiles`
+lists are compared with the temporary build folder, because the build may replace tokens in
+them. See [Add the version to your files](#add-the-version-to-your-files).
+
 ### Add the version to your files
 
 The build can write the version into the package, so the running code can show it. Put a token
@@ -827,6 +835,8 @@ Some mistakes have an automatic fix. See [Mistakes box release can fix](#mistake
 | The `box.json` ignore list is empty after `box install` | An install script runs `package set ignore`. `box release check` names it. Run `box release init` and answer `y` to remove the ColdBox template's script. Change any other script by hand. Then run `box release init --yes` to add the patterns again. |
 | `Could not find the GitHub CLI` | Install `gh`, open a new terminal, and run `gh auth login`. |
 | `The "## [Unreleased]" section ... is empty` | Add notes under `[Unreleased]`, and then run the command again. |
+| `These packaged files differ from the project` | The build changed a packaged file, or the file changed while the build ran. Build again. If a file changes often, such as a log, add it to the `box.json` ignore list. To let the build replace tokens in a file, add it to `tokenFiles` in `release.json`. |
+| `The zip is incomplete` or `The zip has files that the temporary folder does not have` | The zip and the temporary build folder do not hold the same files. Check that no other program writes to `.tmp` during the build, then build again. |
 | `The package is missing box.json` or `ModuleConfig.cfc` | Remove the `box.json` ignore pattern that excludes the required file. |
 | `These files contain a build token, but tokenFiles does not list them` | The build replaces `@build.version@` and `@build.number@` only in the `tokenFiles` files. Add the file to `tokenFiles` in `release.json` to replace its tokens. If the file only shows the token text, such as a guide, you do not need to change anything. The warning does not stop the build. |
 | `The package contains node_modules` | The package includes a `node_modules` folder with Node.js dependencies. Add `/node_modules/` to the `box.json` ignore list, or run `box release init --yes`. |

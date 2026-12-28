@@ -217,6 +217,79 @@ component extends="tests.support.BaseSpec" {
 			} );
 		} );
 
+		describe( "PackageBuilder package check", function(){
+			beforeEach( function(){
+				fixtureRoot = createTempProject();
+				writeJSON( fixtureRoot & "/box.json", { name : "Sample", slug : "sample", version : "1.0.0" } );
+				writeJSON( fixtureRoot & "/release.json", {} );
+				directoryCreate( fixtureRoot & "/lib", true, true );
+				directoryCreate( fixtureRoot & "/empty", true, true );
+				fileWrite( fixtureRoot & "/ModuleConfig.cfc", "this.version = ""#versionToken()#+#buildToken()#"";" );
+				fileWrite( fixtureRoot & "/lib/notes.txt", "Use #versionToken()# here." );
+				fileWrite( fixtureRoot & "/lib/caf#chr( 233 )#.txt", "caf#chr( 233 )#", "utf-8" );
+				fileWrite( fixtureRoot & "/lib/blank.txt", "" );
+				staging = fixtureRoot & "/.tmp/sample/";
+				zipPath = fixtureRoot & "/.artifacts/sample/1.2.0/sample-1.2.0.zip";
+			} );
+
+			afterEach( function(){
+				deleteDirectory( fixtureRoot );
+			} );
+
+			it( "passes when the packaged files match the project, apart from the tokenFiles files", function(){
+				buildSample( builder() );
+
+				expect( fileExists( zipPath ) ).toBeTrue();
+				expect( fileRead( staging & "ModuleConfig.cfc" ) ).toBe( "this.version = ""1.2.0+abc1234"";" );
+				expect( fileRead( staging & "lib/notes.txt" ) ).toBe( "Use #versionToken()# here." );
+			} );
+
+			it( "names a packaged file that differs from the project file", function(){
+				var packageBuilder = prepareMock( builder() );
+				buildSample( packageBuilder );
+				makePublic( packageBuilder, "verifyZip" );
+				// The same length, so only the CRC-32 can find the change.
+				fileWrite( fixtureRoot & "/lib/notes.txt", "Got #versionToken()# here." );
+
+				expect( function(){
+					packageBuilder.verifyZip( zipPath );
+				} ).toThrow( type = "Release.Stop", regex = "These packaged files differ from the project: lib/notes\.txt\." );
+			} );
+
+			it( "names a packaged file that the project does not have", function(){
+				var packageBuilder = prepareMock( builder() );
+				buildSample( packageBuilder );
+				makePublic( packageBuilder, "verifyZip" );
+				fileDelete( fixtureRoot & "/lib/blank.txt" );
+
+				expect( function(){
+					packageBuilder.verifyZip( zipPath );
+				} ).toThrow( type = "Release.Stop", regex = "differ from the project: lib/blank\.txt\." );
+			} );
+
+			it( "names a file that is missing from the zip", function(){
+				var packageBuilder = prepareMock( builder() );
+				buildSample( packageBuilder );
+				makePublic( packageBuilder, "verifyZip" );
+				fileWrite( staging & "lib/late.txt", "added after the zip" );
+
+				expect( function(){
+					packageBuilder.verifyZip( zipPath );
+				} ).toThrow( type = "Release.Stop", regex = "The zip is incomplete\. It lacks: lib/late\.txt\." );
+			} );
+
+			it( "names a zip file that the temporary folder does not have", function(){
+				var packageBuilder = prepareMock( builder() );
+				buildSample( packageBuilder );
+				makePublic( packageBuilder, "verifyZip" );
+				fileDelete( staging & "lib/blank.txt" );
+
+				expect( function(){
+					packageBuilder.verifyZip( zipPath );
+				} ).toThrow( type = "Release.Stop", regex = "does not have: lib/blank\.txt\." );
+			} );
+		} );
+
 		describe( "PackageBuilder tests step", function(){
 			beforeEach( function(){
 				fixtureRoot = createTempProject();
@@ -259,6 +332,11 @@ component extends="tests.support.BaseSpec" {
 
 	private any function builder(){
 		return model( "PackageBuilder" ).forProject( model( "ProjectConfig" ).load( fixtureRoot ) );
+	}
+
+	/** Builds the sample fixture as version 1.2.0 on the release branch. */
+	private void function buildSample( required any packageBuilder ){
+		arguments.packageBuilder.buildSource( projectName = "sample", version = "1.2.0", buildID = "abc1234", branch = "main" );
 	}
 
 	// The token text is built from parts so that no build can replace it in this file.

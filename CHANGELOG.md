@@ -46,8 +46,16 @@ Version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 - `tokenFiles` in `release.json` lists the packaged files where the build replaces
   `@build.version@` and `@build.number@`. See "Add the version to your files" in the README.
 - The README now describes the build tokens.
+- The build compares each file in the zip with the project file. It stops and names the files
+  when one differs. It compares the `tokenFiles` files with the temporary build folder,
+  because the build may replace tokens in them.
 
 ### Changed
+
+- The zip check names the files that are missing from the zip. Before, it only compared the
+  number of files.
+- The build stops when a packaged project file changes while the build runs, such as a log
+  file. Add such a file to the `box.json` ignore list.
 
 - The build replaces tokens only in `box.json`, `ModuleConfig.cfc`, and `ModuleConfig.bx` in the
   project root. Before, it searched every packaged file. To replace tokens in another file, add
