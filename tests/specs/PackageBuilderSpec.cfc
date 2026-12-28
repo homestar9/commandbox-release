@@ -179,6 +179,18 @@ component extends="tests.support.BaseSpec" {
 				expect( hash( fileReadBinary( buildDir & "/ModuleConfig.cfc" ) ) ).toBe( hash( bytes( before, "1.2.0", after ) ) );
 				expect( hash( fileReadBinary( buildDir & "/box.json" ) ) ).toBe( hash( untouched ) );
 			} );
+
+			it( "replaces a token in a large program file quickly", function(){
+				// Byte 223 is common in program files, and it made the old search very slow.
+				var data = repeatString( chr( 223 ), 200000 );
+				fileWrite( buildDir & "/helper.bin", charsetDecode( data & versionToken(), "iso-8859-1" ) );
+				var start = getTickCount();
+
+				replaceTokens( { tokenFiles : [ "**" ] }, "main" );
+
+				expect( getTickCount() - start ).toBeLT( 5000 );
+				expect( hash( fileReadBinary( buildDir & "/helper.bin" ) ) ).toBe( hash( charsetDecode( data & "1.2.0", "iso-8859-1" ) ) );
+			} );
 		} );
 
 		describe( "PackageBuilder building this module", function(){
@@ -376,7 +388,7 @@ component extends="tests.support.BaseSpec" {
 	private any function createRecordingPrinter( required array lines ){
 		var printer  = createStub();
 		var recorded = arguments.lines;
-		for ( var method in [ "line", "greenLine", "yellowLine", "boldYellowLine", "boldMagentaLine" ] ) {
+		for ( var method in [ "line", "blueLine", "greenLine", "yellowLine", "boldYellowLine", "boldMagentaLine" ] ) {
 			printer.$( method = method, callback = function( text = "" ){
 				recorded.append( arguments.text );
 				return printer;
